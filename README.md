@@ -4,16 +4,20 @@ Sözcük is a small Mac app for people who are learning English. Select a word i
 
 ## Install
 
-You need a Mac with Apple Silicon, macOS 15 or later, and Xcode.
+You need a Mac with Apple Silicon and macOS 15 or later.
 
-1. Build the app:
+1. Download `Sozcuk.dmg` from [Releases](https://github.com/uabali/sozcuk/releases/latest).
+2. Open it and drag **Sozcuk** to **Applications**.
+3. Open the app. macOS shows a warning because Apple has not checked this app. If you trust it, go to **System Settings > Privacy & Security** and click **Open Anyway**.
+4. In **Privacy & Security > Accessibility**, turn on Sözcük. The app needs this to read the word you select.
 
-   ```bash
-   ./scripts/build-dmg.sh
-   ```
+The app does not update itself. To update, download the new version. You may need to turn on Accessibility again.
 
-2. Open `dist/Sozcuk.dmg` and drag **Sozcuk** to **Applications**.
-3. Open the app. Then go to **System Settings > Privacy & Security > Accessibility** and turn on Sözcük. The app needs this to read the word you select.
+You can also build it yourself with Xcode:
+
+```bash
+./scripts/build-dmg.sh
+```
 
 ## Use
 

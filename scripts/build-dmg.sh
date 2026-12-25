@@ -12,6 +12,11 @@ APP="$WORK/dmg/Sozcuk.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WORK/AppIcon.iconset" dist
 cp "$BIN/Sozcuk" "$APP/Contents/MacOS/"
 cp Resources/Info.plist "$APP/Contents/"
+# Sürüm etiketinden gelen numara; yerelde Info.plist'teki değer kalır.
+if [ -n "${VERSION:-}" ]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUMBER:-1}" "$APP/Contents/Info.plist"
+fi
 
 swift scripts/icon.swift "$WORK/icon.png"
 for s in 16 32 128 256 512; do
