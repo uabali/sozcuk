@@ -19,6 +19,29 @@ You can also build it yourself with Xcode:
 ./scripts/build-dmg.sh
 ```
 
+### Install with your AI agent
+
+Do you use an AI agent that can run commands on your Mac, such as Claude Code or Codex? Copy this prompt and paste it into your agent:
+
+```text
+Install the Mac app Sözcük for me from https://github.com/uabali/sozcuk
+
+1. Check my Mac first. It needs Apple Silicon (arm64) and macOS 15 or later. If it does not match, stop and tell me.
+2. Tell me that Apple has not checked (notarized) this app, and ask me if I want to continue. Wait for my answer.
+3. Download the DMG to a new temporary folder, only from this address:
+   https://github.com/uabali/sozcuk/releases/latest/download/Sozcuk.dmg
+4. Check the file with "hdiutil verify", then open it with "hdiutil attach -nobrowse".
+5. If /Applications/Sozcuk.app already exists, ask me before you replace it. Quit the app first.
+6. Copy Sozcuk.app to /Applications with "ditto". Do not use sudo.
+7. Run "codesign --verify --deep --strict /Applications/Sozcuk.app". If it fails, stop and tell me.
+8. Eject the DMG, delete your temporary folder, and open the app.
+9. If macOS blocks the app, do not turn off any security settings. Tell me to go to System Settings > Privacy & Security and click "Open Anyway".
+10. Ask me to turn on Sözcük in System Settings > Privacy & Security > Accessibility. I must do this step myself.
+11. When I am ready, tell me how to test it: double-click an English word, then click the small icon or press Option + D.
+
+Use simple words, and tell me what you did at the end.
+```
+
 ## Use
 
 1. Double-click a word.
