@@ -5,7 +5,13 @@ import SozcukCore
 
 @MainActor
 final class LookupModel: ObservableObject {
+    @Published var tab: LookupTab = .dictionary
+    @Published var isEmpty = true
+    var showsDictionaryPage: Bool { !isEmpty && error == nil }
+    var showsPage: Bool { tab == .dictionary && showsDictionaryPage }
     @Published var word = ""
+    /// Kullanıcı yazarken sayfa başlığı arama alanını ezmesin.
+    var isEditing = false
     @Published var isLoading = false
     @Published var error: String?
     @Published var notice: String?
@@ -16,14 +22,11 @@ final class LookupModel: ObservableObject {
     @Published var focusRequest = 0
 }
 
-private final class KeyablePanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-}
-
 /// Bizim çerçevemiz içinde gerçek Longman sayfasını gösterir.
 @MainActor
 final class LookupPanel: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     let model = LookupModel()
+    private let history: HistoryModel
     var onEntry: ((String) -> Void)?
     var onPlayback: (([String]) -> Void)?
     let webView: WKWebView
@@ -31,35 +34,30 @@ final class LookupPanel: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     private var monitors: [Any] = []
     private var lastQuery = ""
     private var lastURL: URL?
-    private var isBackForward = false
+    /// Geri gitme ve yenileme: geçmişe yazılmaz, ses çalınmaz.
+    private var isRevisit = false
+    private var adBlocking: Task<Void, Never>?
+    private var loadGeneration = 0
     private static let world = WKContentWorld.world(name: "Sozcuk")
 
-    override init() {
+    init(history: HistoryModel, defaults: UserDefaults? = .standard, settings: @escaping () -> SettingsView) {
+        self.history = history
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.mediaTypesRequiringUserActionForPlayback = []
         webView = WKWebView(frame: .zero, configuration: configuration)
-        panel = KeyablePanel(contentRect: CGRect(x: 0, y: 0, width: 460, height: 600),
-                             styleMask: [.titled, .fullSizeContentView, .resizable, .nonactivatingPanel],
-                             backing: .buffered, defer: true)
+        panel = KeyablePanel(defaults: defaults)
         super.init()
 
         configuration.userContentController.addUserScript(
             WKUserScript(source: Self.readyScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Self.world))
         webView.configuration.userContentController.add(self, contentWorld: Self.world, name: "ready")
+        applyAdBlocker()
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
 
-        panel.title = "Sözcük"
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.minSize = CGSize(width: 360, height: 320)
-        let host = NSHostingView(rootView: LookupView(model: model, webView: webView, actions: self))
+        let host = NSHostingView(rootView: LookupView(model: model, actions: self, history: history, settings: settings))
         host.sizingOptions = []
         host.safeAreaRegions = []
         panel.contentView = host
@@ -87,19 +85,56 @@ final class LookupPanel: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     })();
     """
 
+    /// Ayar değişince kuralları yeniler; açık sayfa varsa yeniden yükler.
+    func applyAdBlocker(reload: Bool = false) {
+        let controller = webView.configuration.userContentController
+        let previous = adBlocking
+        adBlocking = Task {
+            await previous?.value
+            await AdBlocker.apply(Preferences.blocksAds, to: controller)
+            if reload, model.showsDictionaryPage { webView.reload() }
+        }
+    }
+
     // MARK: Gösterme
 
+    func selectTab(_ tab: LookupTab) {
+        guard model.tab != tab else { return }
+        panel.makeFirstResponder(nil)
+        model.tab = tab
+    }
+
+    func showTab(_ tab: LookupTab) {
+        selectTab(tab)
+        show(near: nil)
+    }
+
     func lookUp(_ query: String, near anchor: CGPoint? = nil) {
+        if Preferences.opensInBrowser {
+            if !model.isPinned { close() }
+            history.record(query)
+            return Browser.openLookup(Longman.searchURL(for: query))
+        }
+        show(near: anchor)
+        search(query)
+    }
+
+    func search(_ query: String) {
+        selectTab(.dictionary)
+        panel.makeFirstResponder(nil)
         lastQuery = query
         model.word = query
         model.notice = nil
-        show(near: anchor)
+        model.isEmpty = false
         load(Longman.searchURL(for: query))
     }
 
     /// Seçim yoksa ya da aranamıyorsa: açıklama göster, kelimeyi yazdır.
-    func prompt(_ notice: String, near anchor: CGPoint? = nil) {
+    func prompt(_ notice: String? = nil, near anchor: CGPoint? = nil) {
+        selectTab(.dictionary)
+        model.isEmpty = true
         PronunciationPlayer.stop(in: webView)
+        loadGeneration += 1
         webView.stopLoading()
         model.word = ""
         model.error = nil
@@ -114,6 +149,7 @@ final class LookupPanel: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     /// Longman penceresinin içinde seçilen metin.
     func selectionIfKey() async -> String? {
         guard panel.isVisible, panel.isKeyWindow else { return nil }
+        guard model.showsPage else { return "" }
         return try? await webView.evaluateJavaScript("String(getSelection())") as? String
     }
 
@@ -132,7 +168,14 @@ final class LookupPanel: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
 
     func close() {
         PronunciationPlayer.stop(in: webView)
+        loadGeneration += 1
         webView.stopLoading()
+        if model.isLoading {
+            // Yarım kalan arama yeniden açılışta takılı görünmesin.
+            model.isLoading = false
+            model.isEmpty = true
+            model.word = ""
+        }
         panel.orderOut(nil)
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
@@ -141,16 +184,28 @@ final class LookupPanel: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     private func installMonitors() {
         guard monitors.isEmpty else { return }
         if let outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
-            guard let self, !self.model.isPinned else { return }
+            guard let self, !self.model.isPinned, self.panel.attachedSheet == nil else { return }
             self.close()
         }) { monitors.append(outside) }
-        if let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
-            guard let self, event.window === self.panel else { return event }
-            let isCloseKey = event.keyCode == 53 || (event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "w")
-            guard isCloseKey else { return event }
-            self.close()
+        if let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+            guard let self, event.window === self.panel, self.panel.attachedSheet == nil else { return event }
+            if event.keyCode == 53 {
+                self.close()
+                return nil
+            }
+            guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command else { return event }
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "1": self.selectTab(.dictionary)
+            case "2": self.selectTab(.history)
+            case "3": self.selectTab(.settings)
+            case "l":
+                self.selectTab(.dictionary)
+                self.model.focusRequest += 1
+            case "w": self.close()
+            default: return event
+            }
             return nil
-        }) { monitors.append(escape) }
+        }) { monitors.append(keys) }
     }
 
     private func load(_ url: URL) {
@@ -161,18 +216,22 @@ final class LookupPanel: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         model.isLoading = true
         model.hasBritish = false
         model.hasAmerican = false
-        webView.load(URLRequest(url: url, timeoutInterval: 20))
+        loadGeneration += 1
+        let current = loadGeneration
+        webView.stopLoading()
+        Task {
+            // Kurallar hazır olmadan açılan ilk sayfa reklam gösterirdi.
+            await adBlocking?.value
+            guard current == loadGeneration else { return }
+            webView.load(URLRequest(url: url, timeoutInterval: 20))
+        }
     }
 
     // MARK: Düğmeler
 
     func submit(_ raw: String) {
         switch QueryNormalizer.normalize(raw) {
-        case .query(let query):
-            lastQuery = query
-            model.word = query
-            model.notice = nil
-            load(Longman.searchURL(for: query))
+        case .query(let query): search(query)
         case .empty: break
         case .tooLong: model.notice = "En çok \(QueryNormalizer.maxWords) kelime aranabilir."
         case .notAWord: model.notice = "Bu bir kelimeye benzemiyor."
@@ -180,11 +239,14 @@ final class LookupPanel: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     }
 
     func submitAndShow(_ raw: String) {
-        show(near: nil)
+        showTab(.dictionary)
         submit(raw)
     }
 
-    func goBack() { webView.goBack() }
+    func goBack() {
+        loadGeneration += 1
+        webView.goBack()
+    }
     func retry() { load(lastURL ?? Longman.searchURL(for: lastQuery)) }
     func say(_ accent: Accent) {
         Task {
@@ -194,7 +256,7 @@ final class LookupPanel: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         }
     }
     func openInBrowser() {
-        let current = Longman.isLongman(webView.url) && model.error == nil ? webView.url : nil
+        let current = Longman.isLongman(webView.url) && model.error == nil && !model.isLoading ? webView.url : nil
         Browser.open(current ?? lastURL ?? Longman.home)
         if !model.isPinned { close() }
     }
@@ -208,17 +270,18 @@ final class LookupPanel: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         model.canGoBack = webView.canGoBack
         guard Longman.isEntryPage(webView.url) else {
             // Öneri sayfası: aranan kelimeyi adresten geri koy.
-            if let url = webView.url, let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "q" })?.value {
+            if !model.isEditing, let url = webView.url, let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "q" })?.value {
                 model.word = query.replacingOccurrences(of: "+", with: " ")
             }
-            isBackForward = false
+            isRevisit = false
             return
         }
         let word = Longman.headword(fromTitle: body["title"] as? String ?? "") ?? lastQuery
-        model.word = word
-        let wasBackForward = isBackForward
-        isBackForward = false
-        guard panel.isVisible, !wasBackForward else { return }
+        if !model.isEditing { model.word = word }
+        let wasRevisit = isRevisit
+        isRevisit = false
+        guard panel.isVisible, !wasRevisit else { return }
+        history.record(word)
         onEntry?(word)
         say(Preferences.accent)
     }
@@ -228,7 +291,7 @@ final class LookupPanel: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
         let url = action.request.url
         if Longman.isLongman(url) || url?.absoluteString == "about:blank" {
             if action.targetFrame != nil {
-                isBackForward = action.navigationType == .backForward
+                isRevisit = [.backForward, .reload].contains(action.navigationType)
                 if Longman.isLongman(url) { lastURL = url }
             }
             return decisionHandler(.allow)
@@ -287,83 +350,5 @@ final class LookupPanel: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     private func openExternally(_ url: URL?) {
         guard let url, ["http", "https"].contains(url.scheme) else { return }
         Browser.open(url)
-    }
-}
-
-private struct WebContainer: NSViewRepresentable {
-    let webView: WKWebView
-    func makeNSView(context: Context) -> WKWebView { webView }
-    func updateNSView(_ view: WKWebView, context: Context) {}
-}
-
-private struct LookupView: View {
-    @ObservedObject var model: LookupModel
-    let webView: WKWebView
-    let actions: LookupPanel
-    @State private var draft = ""
-    @FocusState private var isEditing: Bool
-
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            if let notice = model.notice {
-                Text(notice).font(.callout).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                Divider()
-            }
-            ZStack {
-                WebContainer(webView: webView).opacity(model.error == nil ? 1 : 0)
-                if let error = model.error { failure(error) }
-            }
-            .overlay(alignment: .top) {
-                if model.isLoading { ProgressView().progressViewStyle(.linear).controlSize(.small).offset(y: -3) }
-            }
-        }
-        .background(.background)
-        .onChange(of: model.word, initial: true) { draft = model.word }
-        .onChange(of: model.focusRequest) { isEditing = true }
-    }
-
-    private var header: some View {
-        HStack(spacing: 6) {
-            icon("chevron.left", "Geri") { actions.goBack() }.disabled(!model.canGoBack)
-            TextField("Kelime yaz", text: $draft)
-                .textFieldStyle(.plain)
-                .font(.system(size: 19, weight: .semibold, design: .serif))
-                .focused($isEditing)
-                .onSubmit { actions.submit(draft); isEditing = false }
-            voice("UK", "İngiliz telaffuzu", .british).disabled(!model.hasBritish)
-            voice("US", "Amerikan telaffuzu", .american).disabled(!model.hasAmerican)
-            icon("safari", "Tarayıcıda aç") { actions.openInBrowser() }
-            icon(model.isPinned ? "pin.fill" : "pin", model.isPinned ? "Sabitlemeyi kaldır" : "Açık tut") { model.isPinned.toggle() }
-            icon("xmark", "Kapat (Esc)") { actions.close() }
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 46)
-        .background { Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()) }
-    }
-
-    private func icon(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).frame(width: 26, height: 26).contentShape(Rectangle()) }
-            .buttonStyle(.borderless).help(help).accessibilityLabel(help)
-    }
-
-    private func voice(_ label: String, _ help: String, _ accent: Accent) -> some View {
-        Button { actions.say(accent) } label: { Label(label, systemImage: "speaker.wave.2.fill").font(.caption.weight(.semibold)) }
-            .buttonStyle(.bordered).controlSize(.small).help(help).accessibilityLabel(help)
-    }
-
-    private func failure(_ message: String) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: "wifi.exclamationmark").font(.system(size: 34)).foregroundStyle(.secondary)
-            Text(message).font(.headline)
-            HStack {
-                Button("Tekrar dene") { actions.retry() }.keyboardShortcut(.defaultAction)
-                Button("Tarayıcıda aç") { actions.openInBrowser() }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

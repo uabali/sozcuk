@@ -5,12 +5,18 @@ import SozcukCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private let history = HistoryModel()
     private let monitor = SelectionMonitor()
-    private lazy var lookup = LookupPanel()
+    private lazy var lookup: LookupPanel = LookupPanel(history: HistoryModel()) { [weak self] in
+        SettingsView(applyShortcut: { [weak self] in
+            guard let self else { return false }
+            hotKeyWorks = hotKey.register(Preferences.shortcut)
+            return hotKeyWorks
+        }, applyBubble: { [weak self] in self?.applyBubble() },
+           applyAdBlocker: { [weak self] in self?.lookup.applyAdBlocker(reload: true) })
+    }
     private lazy var hotKey = HotKey()
     private var statusItem: NSStatusItem?
-    private var windows: [String: NSWindow] = [:]
+    private var onboarding: NSWindow?
     private var hotKeyWorks = true
     private var isReading = false
 
@@ -34,7 +40,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         statusItem = item
 
-        lookup.onEntry = { [history] in history.record($0) }
         monitor.onLookup = { [weak self] in self?.lookup.lookUp($0, near: $1) }
         hotKey.onPress = { [weak self] in self?.lookUpSelection() }
         hotKeyWorks = hotKey.register(Preferences.shortcut)
@@ -49,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if SelectionReader.isTrusted { lookup.prompt("Aramak istediğin kelimeyi yaz.") } else { showOnboarding() }
+        if SelectionReader.isTrusted { lookup.prompt() } else { showOnboarding() }
         return false
     }
 
@@ -69,12 +74,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             switch result {
             case .secure: lookup.prompt("Parola alanları okunmaz.", near: anchor)
-            case .none: lookup.prompt("Seçili metin bulunamadı. Kelimeyi buraya yazabilirsin.", near: anchor)
+            case .none: lookup.prompt("Seçili metin bulunamadı.", near: anchor)
             case .text(let raw):
                 switch QueryNormalizer.normalize(raw) {
                 case .query(let query): lookup.lookUp(query, near: anchor)
                 case .tooLong: lookup.prompt("Seçim çok uzun. En çok \(QueryNormalizer.maxWords) kelime seç.", near: anchor)
-                case .empty, .notAWord: lookup.prompt("Seçim bir kelimeye benzemiyor. Kelimeyi buraya yazabilirsin.", near: anchor)
+                case .empty, .notAWord: lookup.prompt("Seçim bir kelimeye benzemiyor.", near: anchor)
                 }
             }
         }
@@ -96,11 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         if !SelectionReader.isTrusted {
-            menu.addItem(makeItem("⚠️ Erişilebilirlik izni gerekli…", #selector(showOnboarding)))
+            menu.addItem(makeItem("Erişilebilirlik izni gerekli…", #selector(showOnboarding)))
             menu.addItem(.separator())
         }
         menu.addItem(makeItem("Kelime ara…", #selector(typeWord)))
-        let hint = NSMenuItem(title: hotKeyWorks ? "Seçimi ara: \(Preferences.shortcut.title)" : "⚠️ \(Preferences.shortcut.title) kullanımda, ayardan değiştir",
+        let hint = NSMenuItem(title: hotKeyWorks ? "Seçimi ara: \(Preferences.shortcut.title)" : "\(Preferences.shortcut.title) kullanımda",
                               action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
@@ -139,43 +144,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Pencereler
 
-    @objc private func typeWord() { lookup.prompt("Aramak istediğin kelimeyi yaz.") }
+    @objc private func typeWord() { lookup.prompt() }
 
-    @objc private func showHistory() {
-        showWindow("history", title: "Kelime geçmişi", resizable: true) {
-            HistoryView(model: history) { [weak self] in self?.lookup.lookUp($0) }
-        }
-    }
-
-    @objc private func showSettings() {
-        showWindow("settings", title: "Sözcük Ayarları") {
-            SettingsView(applyShortcut: { [weak self] in
-                guard let self else { return false }
-                hotKeyWorks = hotKey.register(Preferences.shortcut)
-                return hotKeyWorks
-            }, applyBubble: { [weak self] in self?.applyBubble() })
-        }
-    }
+    @objc private func showHistory() { lookup.showTab(.history) }
+    @objc private func showSettings() { lookup.showTab(.settings) }
 
     @objc private func showOnboarding() {
-        showWindow("onboarding", title: "Sözcük") {
-            OnboardingView { [weak self] in self?.windows["onboarding"]?.close() }
-        }
-    }
-
-    private func showWindow<Content: View>(_ id: String, title: String, resizable: Bool = false, @ViewBuilder content: () -> Content) {
-        let window: NSWindow
-        if let existing = windows[id], existing.isVisible {
-            window = existing
-        } else {
-            window = NSWindow(contentViewController: NSHostingController(rootView: content()))
-            window.styleMask = resizable ? [.titled, .closable, .resizable] : [.titled, .closable]
-            window.title = title
+        if onboarding?.isVisible != true {
+            let view = OnboardingView { [weak self] in self?.onboarding?.close() }
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.styleMask = [.titled, .closable]
+            window.title = "Sözcük"
             window.isReleasedWhenClosed = false
             window.center()
-            windows[id] = window
+            onboarding = window
         }
         NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        onboarding?.makeKeyAndOrderFront(nil)
     }
 }

@@ -33,4 +33,25 @@ struct Browser: Identifiable, Hashable {
         }
         NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
     }
+
+    /// Chromium tabanlı tarayıcılar adres çubuğu olmayan sade bir pencere açabilir.
+    private static let chromium: Set<String> = [brave, "com.google.Chrome", "com.microsoft.edgemac", "com.vivaldi.Vivaldi"]
+
+    static var selectedName: String {
+        installed.first { $0.id == selectedID }?.name ?? "tarayıcı"
+    }
+
+    /// Aramayı Sözcük penceresi yerine tarayıcıda açar; orada tarayıcının kendi reklam engelleyicisi çalışır.
+    static func openLookup(_ url: URL) {
+        guard chromium.contains(selectedID), let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: selectedID) else {
+            return open(url)
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.arguments = ["--app=\(url.absoluteString)"]
+        // Açık tarayıcı argümanları yok sayar; yeni süreç isteği ona iletip kapanır.
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: app, configuration: configuration) { _, error in
+            if error != nil { DispatchQueue.main.async { open(url) } }
+        }
+    }
 }

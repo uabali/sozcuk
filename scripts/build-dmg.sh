@@ -32,6 +32,11 @@ codesign --verify --deep --strict "$APP"
 
 ln -s /Applications "$WORK/dmg/Applications"
 rm -f dist/Sozcuk.dmg
-hdiutil create -volname "Sözcük" -srcfolder "$WORK/dmg" -format UDZO -ov dist/Sozcuk.dmg >/dev/null
+# hdiutil ara sıra geçici "Resource busy" hatası verir.
+for attempt in 1 2 3 4; do
+  hdiutil create -volname "Sözcük" -srcfolder "$WORK/dmg" -format UDZO -ov dist/Sozcuk.dmg >/dev/null && break
+  [ "$attempt" -lt 4 ] || exit 1
+  sleep 3
+done
 hdiutil verify dist/Sozcuk.dmg >/dev/null
 echo "Hazır: dist/Sozcuk.dmg"

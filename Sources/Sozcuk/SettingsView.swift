@@ -7,12 +7,15 @@ struct SettingsView: View {
     /// Kısayol kaydedilemezse false döner.
     let applyShortcut: () -> Bool
     let applyBubble: () -> Void
+    let applyAdBlocker: () -> Void
     @State private var accent = Preferences.accent
     @State private var showsBubble = Preferences.showsBubble
     @State private var shortcut = Preferences.shortcut
     @State private var launchesAtLogin = SMAppService.mainApp.status == .enabled
     @State private var browser = Browser.selectedID
     private let browsers = Browser.installed
+    @State private var blocksAds = Preferences.blocksAds
+    @State private var opensInBrowser = Preferences.opensInBrowser
     @State private var problem: String?
     @State private var didReset = false
 
@@ -27,12 +30,22 @@ struct SettingsView: View {
                 Toggle("Kelime seçince simge göster", isOn: $showsBubble)
                     .onChange(of: showsBubble) { Preferences.showsBubble = showsBubble; applyBubble() }
             }
-            Section("Ses") {
-                Picker("Otomatik telaffuz", selection: $accent) { ForEach(Accent.allCases) { Text($0.title).tag($0) } }
-                    .onChange(of: accent) { Preferences.accent = accent }
+            Section("Longman sayfası") {
+                Toggle("Reklamları engelle", isOn: $blocksAds)
+                    .onChange(of: blocksAds) { Preferences.blocksAds = blocksAds; applyAdBlocker() }
+                Toggle("Seçilen kelimeyi tarayıcıda aç", isOn: $opensInBrowser)
+                    .onChange(of: opensInBrowser) { Preferences.opensInBrowser = opensInBrowser }
+                    .help("Otomatik telaffuz yalnız Sözcük penceresinde çalışır.")
+            }
+            Section("Otomatik telaffuz") {
+                Picker("Otomatik telaffuz", selection: $accent) {
+                    ForEach(Accent.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .onChange(of: accent) { Preferences.accent = accent }
             }
             Section("Genel") {
-                Picker("Tarayıcıda aç", selection: $browser) {
+                Picker("Tarayıcı", selection: $browser) {
                     Text("Sistem varsayılanı").tag(Browser.systemDefault)
                     ForEach(browsers) { Text($0.name).tag($0.id) }
                 }.onChange(of: browser) { Browser.selectedID = browser }
@@ -49,7 +62,7 @@ struct SettingsView: View {
             if let problem { Text(problem).foregroundStyle(.red) }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 440)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func setLogin(_ enabled: Bool) {

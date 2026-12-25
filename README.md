@@ -48,14 +48,22 @@ Use simple words, and tell me what you did at the end.
 2. Click the small icon that appears, or press `⌥D` (Option + D).
 3. Longman may ask about cookies the first time. Choose once, and the app remembers it.
 
-Press `Esc` to close the window. You can also type a word in the window. The app menu is in Turkish.
+The window has three tabs: **Sözlük** (dictionary), **Geçmiş** (your word history) and **Ayarlar** (settings). The app is in Turkish.
+
+| Keys | Action |
+|---|---|
+| `⌘1` `⌘2` `⌘3` | Change the tab |
+| `⌘L` | Type a word |
+| `Esc` | Close the window |
+
+The app blocks ads in its own window. You can turn this off in Settings. If you like your own browser more, turn on **Seçilen kelimeyi tarayıcıda aç** (open the selected word in the browser).
 
 ## How it works
 
 1. The app reads the text you selected. If an app does not share its text, `⌥D` copies the text for a moment and then puts your old clipboard back.
 2. It cleans the text. For example, `"Achieve,"` becomes `Achieve`.
 3. It opens the real Longman page in a small window. It does not copy or save the dictionary content.
-4. It plays the British sound first, then the American one. You can change this in Settings.
+4. It plays a sound only when you click **UK** or **US**. If you want automatic sound, turn it on in Settings.
 5. It saves the word, the date and how many times you looked it up.
 
 The app is written in Swift and uses WebKit, the web engine in macOS. It has no server and needs no API key.
