@@ -2,6 +2,12 @@
 
 Sözcük is a small Mac app for people who are learning English. Select a word in any app, and its page in the [Longman Dictionary](https://www.ldoceonline.com/) opens next to your cursor. You can read the meaning, see examples and hear the word.
 
+<p align="center">
+  <img src="docs/lookup.png" width="360" alt="Sözcük shows the Longman page for the word achieve">
+  &nbsp;
+  <img src="docs/history.png" width="360" alt="History tab with the words you looked up">
+</p>
+
 ## Install
 
 You need a Mac with Apple Silicon and macOS 15 or later.
